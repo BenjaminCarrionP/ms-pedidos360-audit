@@ -1,0 +1,72 @@
+server:
+  port: ${PORT:8087}
+
+spring:
+  application:
+    name: ms-pedidos360-audit
+
+  # Perfil por defecto: H2 en memoria (desarrollo local y pruebas).
+  # En la nube se activa el perfil "postgres" (SPRING_PROFILES_ACTIVE=postgres).
+  datasource:
+    url: jdbc:h2:mem:audit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+  # Cliente Kafka: consumidor del grupo pedidos360-auditoria.
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    client-id: ms-pedidos360-audit
+    consumer:
+      # Todas las instancias de auditoría comparten el grupo: Kafka les reparte las particiones (cada evento lo
+      # procesa una sola instancia). Otro grupo (reportería) recibe por su cuenta TODOS los eventos.
+      group-id: pedidos360-auditoria
+      # Un grupo nuevo lee el historial retenido desde el inicio: la auditoría no se pierde eventos.
+      auto-offset-reset: earliest
+      enable-auto-commit: false          # Spring confirma el offset solo cuando el evento se procesó
+      max-poll-records: 100
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # El value pasa por ErrorHandlingDeserializer: un JSON inválido no bota al consumidor en un bucle infinito,
+      # sino que llega al manejador de errores como DeserializationException y termina en el DLT.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.use.type.headers: false     # el tipo lo define cada @KafkaListener, no el productor
+        # Rebalanceo cooperativo: al entrar o salir una instancia solo se mueven las particiones necesarias
+        # (las demás siguen procesando sin pausa).
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+        session.timeout.ms: 15000                # sin heartbeat en 15 s, el consumidor sale del grupo
+        heartbeat.interval.ms: 3000
+        max.poll.interval.ms: 120000             # tiempo máximo para procesar un lote (incluye reintentos)
+        isolation.level: read_committed
+    listener:
+      ack-mode: record           # confirma el offset de cada evento apenas se procesa
+      concurrency: 3             # 3 consumidores por tópico = 1 por partición
+      missing-topics-fatal: false
+    # Productor solo para enviar a los Dead Letter Topics (ver KafkaConsumerConfig).
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+
+pedidos360:
+  kafka:
+    orders-topic: pedidos360.pedidos.eventos
+    inventory-topic: pedidos360.inventario.stock
+    # Reintentos ante errores transitorios (p. ej. la base de datos no responde): 1 s, 2 s, 4 s y luego al DLT.
+    # Los errores permanentes (JSON inválido, evento que no cumple el contrato) van al DLT sin reintentar.
+    retry:
+      attempts: 3
+      initial-interval: 1s
+      multiplier: 2.0
+      max-interval: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

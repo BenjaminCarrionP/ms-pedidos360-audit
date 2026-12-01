@@ -1,0 +1,17 @@
+# Amazon RDS for PostgreSQL. Las credenciales llegan por variables de entorno (nunca se versionan).
+# DB_URL: jdbc:postgresql://<endpoint RDS>:5432/pedidos360?sslmode=require
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+    properties:
+      # Cada microservicio es dueño de su propio esquema dentro de la base (database-per-service lógico):
+      # audit solo ve sus tablas y Hibernate crea el esquema si no existe.
+      hibernate.default_schema: audit
+      hibernate.hbm2ddl.create_namespaces: true
