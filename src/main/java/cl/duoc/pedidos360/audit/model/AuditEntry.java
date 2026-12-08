@@ -66,9 +66,12 @@ public class AuditEntry {
     @Column(name = "SUMMARY", nullable = false, length = 500)
     private String summary;
 
-    /** Evento completo en JSON (null en un tombstone). */
-    @Lob
-    @Column(name = "PAYLOAD")
+    /**
+     * Evento completo en JSON (null en un tombstone). Texto largo y no @Lob: en PostgreSQL un @Lob String se guarda
+     * como large object (oid), que no se puede leer fuera de una transacción ("Large Objects may not be used in
+     * auto-commit mode") y rompía GET /api/audit.
+     */
+    @Column(name = "PAYLOAD", length = 1_048_576)
     private String payload;
 
     @Column(name = "OCCURRED_AT")
